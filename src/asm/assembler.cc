@@ -353,10 +353,20 @@ bool assembler::relocate(reloc_ptr reloc)
 	bool re_encode = false;
 
 	/* apply relocation */
+	s64 disp = s64(label_off) - s64(reloc_off);
 	switch (reloc->rela_type) {
 		case R_RISCV_JAL:
+			if ((disp & 1) != 0 || disp < -0x100000LL || disp > 0xffffeLL) {
+				return false;
+			}
+			dec.imm = s32(disp);
+			re_encode = true;
+			break;
 		case R_RISCV_BRANCH:
-			dec.imm = (label_off - reloc_off);
+			if ((disp & 1) != 0 || disp < -0x1000LL || disp > 0xffeLL) {
+				return false;
+			}
+			dec.imm = s32(disp);
 			re_encode = true;
 			break;
 		case R_RISCV_HI20: {
@@ -372,7 +382,11 @@ bool assembler::relocate(reloc_ptr reloc)
 			break;
 		}
 		case R_RISCV_PCREL_HI20: {
-			dec.imm = ((label_off - reloc_off + 0x800) >> 12) << 12;
+			if (disp < -0x80000800LL || disp > 0x7ffff7ffLL) {
+				return false;
+			}
+			s64 upper = ((disp + 0x800) >> 12) << 12;
+			dec.imm = s32(upper);
 			re_encode = true;
 			break;
 		}
@@ -396,8 +410,12 @@ bool assembler::relocate(reloc_ptr reloc)
 			size_t label_off = label_offset(label);
 
 			/* calculate difference from upper */
-			int upper = ((label_off - reloc_off + 0x800) >> 12) << 12;
-			dec.imm = label_off - reloc_off - upper;
+			s64 hi_disp = s64(label_off) - s64(reloc_off);
+			if (hi_disp < -0x80000800LL || hi_disp > 0x7ffff7ffLL) {
+				return false;
+			}
+			s64 upper = ((hi_disp + 0x800) >> 12) << 12;
+			dec.imm = s32(hi_disp - upper);
 			re_encode = true;
 			break;
 		}
@@ -407,9 +425,12 @@ bool assembler::relocate(reloc_ptr reloc)
 			 *
 			 * relocate auipc immediate
 			 */
-			int upper = ((label_off - reloc_off + 0x800) >> 12) << 12;
-			int lower = label_off - reloc_off - upper;
-			dec.imm = upper;
+			if (disp < -0x80000800LL || disp > 0x7ffff7ffLL) {
+				return false;
+			}
+			s64 upper = ((disp + 0x800) >> 12) << 12;
+			s64 lower = disp - upper;
+			dec.imm = s32(upper);
 			re_encode = true;
 
 			/* relocate jalr immediate */
@@ -418,7 +439,7 @@ bool assembler::relocate(reloc_ptr reloc)
 				addr_t ignore_pc_offset;
 				inst_t inst = inst_fetch(addr_t(reloc_buf + pc_offset), ignore_pc_offset);
 				decode_inst_rv64(dec, inst);
-				dec.imm = lower;
+				dec.imm = s32(lower);
 				reencode_inst(dec, addr_t(reloc_buf + pc_offset));
 			}
 			break;
